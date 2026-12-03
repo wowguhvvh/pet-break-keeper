@@ -270,13 +270,21 @@
 
   /**
    * 绑定温柔跑道精准鼠标穿透检测：仅鼠标停留在卡片或宠物本体时接管点击。
+   * 使用 60ms 节流避免高回报率鼠标触发高频 layout 强制重排导致界面卡顿。
    */
   function bindGentleClickThrough() {
+    let lastHitTestAt = 0;
     window.addEventListener('mousemove', (event) => {
       if (overlayState.state?.currentReminderMode !== 'gentle') {
         updateClickThrough(false);
         return;
       }
+
+      const now = performance.now();
+      if (now - lastHitTestAt < 60) {
+        return;
+      }
+      lastHitTestAt = now;
 
       const target = document.elementFromPoint(event.clientX, event.clientY);
       const isOverInteractive = Boolean(

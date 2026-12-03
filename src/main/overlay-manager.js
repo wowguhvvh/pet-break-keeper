@@ -114,11 +114,21 @@ class OverlayManager {
     }
   }
 
-  /** 销毁窗口并清除引用，而不是留在后台隐藏。 */
+  /** 先立即隐藏再在当前事件循环后安全销毁窗口，避免 IPC 同步自毁引发竞态卡顿。 */
   hideAndDestroyOverlay() {
     const win = this.getOverlayWindow();
     this.overlay = null;
-    win?.destroy();
+    if (!win) return;
+    try {
+      win.hide();
+    } catch (_error) {
+      // 窗口可能已在关闭流程中，忽略隐藏异常
+    }
+    setImmediate(() => {
+      if (!win.isDestroyed()) {
+        win.destroy();
+      }
+    });
   }
 
   /** 判断是否还有未销毁的浮层窗口，包括正在加载的窗口。 */

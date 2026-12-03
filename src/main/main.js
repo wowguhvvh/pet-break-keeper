@@ -29,16 +29,15 @@ const STATS_SAVE_INTERVAL_MS = 30_000;
 const SMOKE_TEST = process.argv.includes('--smoke-test');
 const START_SILENT = process.argv.includes('--silent');
 
-// 深度轻量化：使用软件 2D 合成并合并至主进程，消除 135~150MB 独立 GPU 进程常驻，
-// 同时限制 V8 堆预留与磁盘缓存并关闭无关 Chromium 后台服务，实测后台私有内存直降 40%~50%
+// 稳态轻量化：禁用重型硬件 GPU 驱动栈以削减约 140MB 常驻私有内存，
+// 但严禁使用 --in-process-gpu（Windows 下与透明分层窗口销毁易引发主进程死锁崩溃）与过紧 V8 堆硬限，
+// 同时关闭无关 Chromium 后台服务并限制磁盘缓存。
 app.disableHardwareAcceleration();
-app.commandLine.appendSwitch('in-process-gpu');
 app.commandLine.appendSwitch(
   'disable-features',
   'MediaRouter,HardwareMediaKeyHandling,AutofillServerCommunication,OptimizationHints,Translate'
 );
 app.commandLine.appendSwitch('disk-cache-size', '1');
-app.commandLine.appendSwitch('js-flags', '--max-old-space-size=96 --optimize-for-size');
 
 let dashboardWindow = null;
 let store;
@@ -416,8 +415,15 @@ function registerIpcHandlers() {
     (ignore) => overlayManager.setClickThrough(Boolean(ignore)),
     true
   );
-  /** 销毁主面板窗口，释放其渲染资源。 */
-  registerHandler(IPC_CHANNELS.MINIMIZE_TO_TRAY, () => getDashboardWindow()?.destroy());
+  /** 先立即隐藏主面板再异步销毁窗口释放渲染资源，避免 IPC 同步自毁产生竞态。 */
+  registerHandler(IPC_CHANNELS.MINIMIZE_TO_TRAY, () => {
+    const win = getDashboardWindow();
+    if (!win) return;
+    win.hide();
+    setImmediate(() => {
+      if (!win.isDestroyed()) win.destroy();
+    });
+  });
   registerHandler(IPC_CHANNELS.GET_RESOURCE_STATS, getResourceStats);
 }
 
