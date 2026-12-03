@@ -1,0 +1,72 @@
+/**
+ * @file src/renderer/styles/tokens.css
+ * @description 全局视觉设计令牌（配色、圆角、阴影、间距与深浅双主题变量）。
+ * 采用纯原生 CSS 变量方案，不引入任何重型前端框架，保持极简轻量。
+ */
+
+:root {
+  /* 亮色暖系治愈主题（默认） */
+  --bg-app: #faf6f0;
+  --bg-card: #ffffff;
+  --bg-subtle: #f3ece2;
+  --bg-pill: #efe6da;
+  --bg-hover: #eadfce;
+
+  --text-primary: #2a211b;
+  --text-secondary: #6e5f53;
+  --text-muted: #9b8c7f;
+  --text-inverse: #ffffff;
+
+  --accent-primary: #e68232;
+  --accent-primary-hover: #d47122;
+  --accent-primary-soft: rgba(230, 130, 50, 0.14);
+  --accent-dog: #e8a748;
+  --accent-success: #3e9c6b;
+  --accent-success-soft: rgba(62, 156, 107, 0.14);
+  --accent-warning: #d9822b;
+  --accent-danger: #d9534f;
+
+  --border-subtle: rgba(42, 33, 27, 0.08);
+  --border-strong: rgba(42, 33, 27, 0.15);
+
+  --shadow-card: 0 4px 16px rgba(42, 33, 27, 0.05);
+  --shadow-floating: 0 12px 32px rgba(42, 33, 27, 0.14);
+
+  --radius-sm: 8px;
+  --radius-md: 14px;
+  --radius-lg: 20px;
+  --radius-pill: 999px;
+
+  --font-sans: "Microsoft YaHei UI", "PingFang SC", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --transition-fast: 160ms cubic-bezier(0.22, 1, 0.36, 1);
+  --transition-smooth: 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+[data-theme="dark"] {
+  /* 深夜护眼暖炭主题 */
+  --bg-app: #161519;
+  --bg-card: #211f26;
+  --bg-subtle: #2a2730;
+  --bg-pill: #322e39;
+  --bg-hover: #3b3643;
+
+  --text-primary: #f5efe8;
+  --text-secondary: #b7aba0;
+  --text-muted: #867b72;
+  --text-inverse: #1c1815;
+
+  --accent-primary: #f29a4b;
+  --accent-primary-hover: #ffad61;
+  --accent-primary-soft: rgba(242, 154, 75, 0.18);
+  --accent-dog: #f4be64;
+  --accent-success: #58be89;
+  --accent-success-soft: rgba(88, 190, 137, 0.18);
+  --accent-warning: #f0a44d;
+  --accent-danger: #ef6f6c;
+
+  --border-subtle: rgba(255, 245, 235, 0.08);
+  --border-strong: rgba(255, 245, 235, 0.16);
+
+  --shadow-card: 0 6px 20px rgba(0, 0, 0, 0.26);
+  --shadow-floating: 0 16px 38px rgba(0, 0, 0, 0.42);
+}

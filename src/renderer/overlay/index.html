@@ -1,0 +1,61 @@
+<!--
+  文件：src/renderer/overlay/index.html
+  说明：桌面透明萌宠休息提醒浮层页面。
+  视觉布局：萌宠占据正中央大舞台，紧凑小巧的倒计时条位于萌宠正下方靠近底部。
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'self'; img-src 'self' data: file:; media-src 'self' file:; style-src 'self' 'unsafe-inline'; script-src 'self';"
+  />
+  <title>该休息啦 · Pet Gatekeeper</title>
+  <link rel="stylesheet" href="../styles/tokens.css" />
+  <link rel="stylesheet" href="../styles/base.css" />
+  <link rel="stylesheet" href="../styles/pet-motion.css" />
+  <link rel="stylesheet" href="./overlay.css" />
+</head>
+<body class="mode-gentle">
+  <div id="overlayRoot" class="overlay-root">
+    <!-- 中央大屏萌宠舞台（支持摸头互动与多风格出场动画） -->
+    <div id="petStage" class="pet-stage" title="摸摸小家伙会有惊喜哦">
+      <div id="petMount" class="pet-mount"></div>
+    </div>
+
+    <!-- 精简迷你倒计时条：置于动物正下方靠近屏幕底部 -->
+    <div class="hud-card" role="status" aria-live="polite">
+      <div class="hud-main-row">
+        <div class="hud-meta">
+          <div class="hud-top">
+            <span id="petTitleTag" class="pet-tag">🐾 萌宠休息提醒</span>
+            <span id="previewTag" class="preview-tag hidden">试看</span>
+          </div>
+          <p id="breakMessageText" class="break-message">
+            暂离屏幕歇几分钟，让眼睛放松一下
+          </p>
+        </div>
+
+        <div id="breakTimerText" class="break-timer tabular-nums">05:00</div>
+
+        <div class="hud-actions">
+          <button id="snoozeBtn" class="hud-btn hud-btn-warm" type="button">再忙 5 分钟</button>
+          <button id="skipBtn" class="hud-btn hud-btn-ghost" type="button">跳过</button>
+        </div>
+      </div>
+
+      <div class="break-progress-track" aria-hidden="true">
+        <div id="breakProgressFill" class="break-progress-fill"></div>
+      </div>
+    </div>
+
+    <!-- 全屏模式紧急退出提示 -->
+    <div id="escHint" class="esc-hint hidden">按 Esc 紧急退出</div>
+  </div>
+
+  <script src="./pets/pet-renderer.js"></script>
+  <script src="./overlay.js"></script>
+</body>
+</html>

@@ -1,0 +1,120 @@
+/**
+ * @file src/renderer/styles/pet-motion.css
+ * @description 写实与自定义萌宠三阶段演出动效（进场 entering / 打招呼 acting / 陪伴 sleeping）
+ * 以及摸摸头粒子特效（主面板与浮层共用）。仅使用 transform 与 opacity 触发 GPU 合成，极低 CPU 占用。
+ */
+
+.pet-media-el {
+  max-width: 100%;
+  max-height: 100%;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  transform-origin: center bottom;
+  transition: opacity 380ms ease;
+}
+
+/* =========================================================
+   写实萌宠（图片 & 视频）三阶段自然物理律动
+   ========================================================= */
+
+/* 1. 写实静态透明图在走入阶段模拟真实四足小步颠簸与身体微倾 */
+.stage-entering .pet-realistic-img {
+  animation: realisticWalkGait 520ms ease-in-out infinite;
+}
+
+/* 实拍透明视频本身已有真实四腿动作，走入时仅给极轻柔的自然弹性 */
+.stage-entering .pet-real-video {
+  animation: videoSoftBob 900ms ease-in-out infinite;
+}
+
+/* 2. 停步做动作阶段（抬头招手、歪头欢迎、开心轻弹） */
+.stage-acting .pet-realistic-img,
+.stage-acting .pet-real-video,
+.stage-acting .pet-custom-image,
+.stage-acting .pet-custom-video {
+  animation: petGreetWiggle 1.1s ease-in-out 1;
+}
+
+/* 3. 安静陪伴阶段（舒缓深呼吸起伏） */
+.stage-sleeping .pet-media-el,
+.pet-preview-mount .pet-media-el {
+  animation: petGentleBreath 3.6s ease-in-out infinite;
+}
+
+/* 摸摸头瞬时 Q 弹治愈反馈 */
+.pet-stage.is-petted .pet-media-el,
+.pet-preview-stage.is-petted .pet-media-el {
+  animation: petHappyBounce 420ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* 摸摸头漂浮爱心粒子 */
+.pet-heart-particle {
+  position: absolute;
+  font-size: 19px;
+  pointer-events: none;
+  z-index: 12;
+  animation: heartFloatUp 900ms ease-out forwards;
+}
+
+/* =========================================================
+   关键帧定义
+   ========================================================= */
+@keyframes realisticWalkGait {
+  0%, 100% {
+    transform: translateY(0) rotate(-1.8deg) scale(1, 1);
+  }
+  25% {
+    transform: translateY(-9px) rotate(1.4deg) scale(0.99, 1.02);
+  }
+  50% {
+    transform: translateY(-1px) rotate(1.8deg) scale(1.01, 0.985);
+  }
+  75% {
+    transform: translateY(-8px) rotate(-1.2deg) scale(0.99, 1.015);
+  }
+}
+
+@keyframes videoSoftBob {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-3px); }
+}
+
+@keyframes petGreetWiggle {
+  0% { transform: translateY(0) rotate(0deg) scale(1); }
+  25% { transform: translateY(-10px) rotate(-3deg) scale(1.04); }
+  55% { transform: translateY(0) rotate(2.5deg) scale(0.98, 1.02); }
+  80% { transform: translateY(-4px) rotate(-1.5deg) scale(1.01); }
+  100% { transform: translateY(0) rotate(0deg) scale(1); }
+}
+
+@keyframes petGentleBreath {
+  0%, 100% {
+    transform: translateY(0) scale(1, 1);
+  }
+  50% {
+    transform: translateY(-3.5px) scale(1.016, 0.988);
+  }
+}
+
+@keyframes petHappyBounce {
+  0% { transform: scale(1, 1); }
+  35% { transform: scale(1.06, 0.93); }
+  70% { transform: scale(0.97, 1.04); }
+  100% { transform: scale(1, 1); }
+}
+
+@keyframes heartFloatUp {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.7);
+  }
+  25% {
+    opacity: 1;
+    transform: translateY(-8px) scale(1.1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-48px) scale(0.9);
+  }
+}

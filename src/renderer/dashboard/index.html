@@ -1,0 +1,232 @@
+<!--
+  文件：src/renderer/dashboard/index.html
+  说明：Pet Gatekeeper 极简主控制面板。
+  支持内置 6 只高清写实萌宠随机轮换出场，以及两段式本地自定义透明视频导入；
+  关闭窗口即销毁并收起到系统托盘，保持极低后台资源占用。
+-->
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'self'; img-src 'self' data: file:; media-src 'self' file:; style-src 'self' 'unsafe-inline'; script-src 'self';"
+  />
+  <title>Pet Gatekeeper · 萌宠休息助手</title>
+  <link rel="stylesheet" href="../styles/tokens.css" />
+  <link rel="stylesheet" href="../styles/base.css" />
+  <link rel="stylesheet" href="../styles/pet-motion.css" />
+  <link rel="stylesheet" href="./dashboard.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- 顶部品牌与快捷栏 -->
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-badge" aria-hidden="true">🐾</span>
+        <div>
+          <h1 class="brand-title">Pet Gatekeeper</h1>
+          <p class="brand-subtitle">桌面写实萌宠休息提醒</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <button id="themeToggleBtn" class="icon-btn" type="button" title="切换浅色/深色主题" aria-label="切换主题">
+          <span id="themeIcon">🌙</span>
+        </button>
+        <button id="trayHideBtn" class="pill-btn subtle" type="button" title="收起到系统托盘（极低内存常驻）">
+          收起托盘
+        </button>
+      </div>
+    </header>
+
+    <main class="main-content">
+      <!-- 卡片 1：实时活动监测与快捷控制 -->
+      <section class="card hero-card" aria-label="当前活动监测状态">
+        <div class="hero-left">
+          <div class="ring-wrapper">
+            <svg class="progress-ring" viewBox="0 0 120 120" aria-hidden="true">
+              <circle class="ring-track" cx="60" cy="60" r="52"></circle>
+              <circle id="progressRingFill" class="ring-fill" cx="60" cy="60" r="52"></circle>
+            </svg>
+            <div class="ring-center">
+              <span id="phaseBadge" class="phase-badge">监测中</span>
+              <strong id="countdownText" class="ring-time tabular-nums">45:00</strong>
+              <span id="countdownHint" class="ring-sub">距下次休息</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="hero-right">
+          <div class="stats-row">
+            <div class="stat-chip">
+              <span class="stat-label">今日活跃</span>
+              <strong id="todayActiveText" class="stat-value tabular-nums">0 分钟</strong>
+            </div>
+            <div class="stat-chip">
+              <span class="stat-label">完成休息</span>
+              <strong id="todayBreaksText" class="stat-value tabular-nums">0 次</strong>
+            </div>
+          </div>
+
+          <div class="hero-actions">
+            <button id="previewBreakBtn" class="btn-primary" type="button">
+              立即试看动态出场
+            </button>
+            <div class="hero-actions-row">
+              <button id="pauseResumeBtn" class="btn-secondary" type="button">暂停监测</button>
+              <button id="resetTimerBtn" class="btn-secondary" type="button">重置计时</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 卡片 2：萌宠外观（极简双选：写实随机 / 自定义素材） -->
+      <section class="card" aria-label="萌宠外观设置">
+        <div class="card-header">
+          <h2 class="card-title">萌宠外观</h2>
+          <span class="card-caption">点击右侧萌宠可摸头换下一只</span>
+        </div>
+
+        <div class="pet-section-body">
+          <div class="pet-controls">
+            <div class="field-group">
+              <span class="field-label">外观引擎</span>
+              <div class="segmented segmented-two" role="radiogroup" aria-label="宠物外观引擎">
+                <button type="button" class="seg-btn" data-pet-style="realistic">写实随机</button>
+                <button type="button" class="seg-btn" data-pet-style="custom">自定义素材</button>
+              </div>
+            </div>
+
+            <p class="pet-random-note">
+              每次休息将随机派出大橘猫、小金毛、黑猫、柯基、柴犬或摇尾小狗陪伴你放松。
+            </p>
+          </div>
+
+          <!-- 实时迷你宠物预览舞台（点击摸摸头并随机切换下一只） -->
+          <button id="petPreviewStage" class="pet-preview-stage" type="button" title="点我摸摸头并换一只看看">
+            <div id="petPreviewMount" class="pet-preview-mount"></div>
+            <span id="petPreviewMood" class="pet-preview-mood">摸摸我 🐾</span>
+          </button>
+        </div>
+
+        <!-- 自定义两段式透明视频/动图面板（选中“自定义素材”时展开） -->
+        <div id="customMediaPanel" class="custom-media-panel hidden">
+          <div class="custom-media-row">
+            <span class="custom-row-tag">① 出场动作</span>
+            <button id="selectMediaBtn" class="btn-secondary compact" type="button">
+              选择 WebM / GIF / 图
+            </button>
+            <span id="customMediaName" class="media-filename">未选择</span>
+            <button id="clearMediaBtn" class="text-btn hidden" type="button">清除</button>
+          </div>
+          <div class="custom-media-row">
+            <span class="custom-row-tag">② 趴睡陪伴</span>
+            <button id="selectSleepMediaBtn" class="btn-secondary compact" type="button">
+              可选：第二段循环
+            </button>
+            <span id="customSleepMediaName" class="media-filename">默认循环出场素材</span>
+            <button id="clearSleepMediaBtn" class="text-btn hidden" type="button">清除</button>
+          </div>
+          <p class="custom-media-tip">
+            小贴士：可把 samples\ 纯绿幕示例视频拖到 tools\转换绿幕视频为透明萌宠.bat 一键生成透明 WebM。
+          </p>
+        </div>
+      </section>
+
+      <!-- 卡片 3：提醒模式与节奏规则 -->
+      <section class="card" aria-label="提醒模式与时间规则">
+        <div class="card-header">
+          <h2 class="card-title">提醒模式与节奏</h2>
+          <div class="preview-mode-links">
+            <button id="tryGentleBtn" class="mini-link" type="button">试看温柔跑道</button>
+            <button id="tryFullscreenBtn" class="mini-link" type="button">试看全屏走入</button>
+          </div>
+        </div>
+
+        <!-- 双模式选择卡片 -->
+        <div class="mode-grid" role="radiogroup" aria-label="提醒弹窗模式">
+          <button type="button" class="mode-card" data-reminder-mode="gentle">
+            <div class="mode-card-top">
+              <span class="mode-name">温柔陪伴</span>
+              <span class="mode-tag">推荐默认</span>
+            </div>
+            <p class="mode-desc">右下透明跑道走入，空白区域鼠标穿透不挡操作，可推迟或跳过。</p>
+          </button>
+
+          <button type="button" class="mode-card" data-reminder-mode="fullscreen">
+            <div class="mode-card-top">
+              <span class="mode-name">全屏大宠物</span>
+              <span class="mode-tag">强力护眼</span>
+            </div>
+            <p class="mode-desc">巨型写实萌宠从屏幕边走进中央陪你放松，按 Esc 随时退出。</p>
+          </button>
+        </div>
+
+        <!-- 2x2 时间参数设置 -->
+        <div class="rules-grid">
+          <label class="rule-box" for="workMinutesInput">
+            <span class="rule-label">连续活动提醒</span>
+            <div class="rule-input-row">
+              <input id="workMinutesInput" type="number" min="1" max="240" value="45" />
+              <span class="rule-unit">分钟</span>
+            </div>
+          </label>
+
+          <label class="rule-box" for="breakMinutesInput">
+            <span class="rule-label">每次休息时长</span>
+            <div class="rule-input-row">
+              <input id="breakMinutesInput" type="number" min="1" max="60" value="5" />
+              <span class="rule-unit">分钟</span>
+            </div>
+          </label>
+
+          <label class="rule-box" for="idleResetMinutesInput">
+            <span class="rule-label">离开空闲判定</span>
+            <div class="rule-input-row">
+              <input id="idleResetMinutesInput" type="number" min="1" max="30" value="3" />
+              <span class="rule-unit">分钟</span>
+            </div>
+          </label>
+
+          <label class="rule-box" for="snoozeMinutesInput">
+            <span class="rule-label">再忙一会推迟</span>
+            <div class="rule-input-row">
+              <input id="snoozeMinutesInput" type="number" min="1" max="30" value="5" />
+              <span class="rule-unit">分钟</span>
+            </div>
+          </label>
+        </div>
+
+        <!-- 轻量行为开关 -->
+        <div class="toggle-list">
+          <label class="toggle-item">
+            <span>启用自动活动监测</span>
+            <input id="enabledToggle" type="checkbox" class="switch-input" checked />
+          </label>
+          <label class="toggle-item">
+            <span>休息时开启鼠标摸摸头互动</span>
+            <input id="interactionToggle" type="checkbox" class="switch-input" checked />
+          </label>
+          <label class="toggle-item">
+            <span>随 Windows 开机静默自启</span>
+            <input id="autoLaunchToggle" type="checkbox" class="switch-input" />
+          </label>
+        </div>
+      </section>
+    </main>
+
+    <!-- 底部轻量状态条 -->
+    <footer class="footer-bar">
+      <span id="saveStatusText" class="save-status">已自动保存</span>
+      <button id="resourceStatsBtn" class="resource-badge tabular-nums" type="button" title="点击刷新当前进程内存占用">
+        轻量运行中
+      </button>
+    </footer>
+  </div>
+
+  <script src="../overlay/pets/pet-renderer.js"></script>
+  <script src="./dashboard.js"></script>
+</body>
+</html>

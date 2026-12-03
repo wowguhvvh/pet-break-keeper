@@ -1,0 +1,69 @@
+{
+  "name": "pet-break-keeper",
+  "version": "1.0.0",
+  "description": "轻量级 Windows 桌面写实萌宠休息提醒应用，灵感源自开源项目 zokuzoku/cat-gatekeeper",
+  "author": "wowguhvvh",
+  "homepage": "https://github.com/wowguhvvh/pet-break-keeper",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/wowguhvvh/pet-break-keeper.git"
+  },
+  "main": "src/main/main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test tests/*.test.js",
+    "check:syntax": "node -e \"const fs=require('fs'),path=require('path');function walk(d){for(const e of fs.readdirSync(d,{withFileTypes:true})){const p=path.join(d,e.name);if(e.isDirectory())walk(p);else if(e.name.endsWith('.js')){require('child_process').execFileSync(process.execPath,['--check',p],{stdio:'inherit'});}}}walk('src');if(fs.existsSync('tests'))walk('tests');console.log('Syntax OK');\"",
+    "dist": "electron-builder --win portable --x64"
+  },
+  "keywords": [
+    "electron",
+    "break-reminder",
+    "desktop-pet",
+    "productivity",
+    "cat",
+    "dog",
+    "windows"
+  ],
+  "license": "MIT",
+  "build": {
+    "appId": "com.wowguhvvh.petgatekeeper",
+    "productName": "Pet Gatekeeper",
+    "compression": "maximum",
+    "asar": true,
+    "asarUnpack": [
+      "src/renderer/assets/pets/**/*"
+    ],
+    "electronLanguages": [
+      "zh-CN",
+      "en-US"
+    ],
+    "files": [
+      "src/**/*",
+      "package.json",
+      "!src/renderer/assets/pets/ATTRIBUTION.md"
+    ],
+    "directories": {
+      "buildResources": "build",
+      "output": "dist"
+    },
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "Pet-Gatekeeper-${version}-Windows-Portable.${ext}"
+    },
+    "portable": {
+      "artifactName": "Pet-Gatekeeper-${version}-Windows-Portable.${ext}"
+    }
+  },
+  "devDependencies": {
+    "electron": "^35.0.0",
+    "electron-builder": "^26.18.0"
+  }
+}
