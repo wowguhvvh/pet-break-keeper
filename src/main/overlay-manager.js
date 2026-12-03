@@ -1,4 +1,4 @@
-/** @file 按需管理休息浮层及其渲染进程。 */
+/** @file 按需管理休息浮层及其渲染进程，具备意外关闭联动、渲染进程崩溃自愈与防竞态销毁机制。 */
 'use strict';
 
 const assert = require('node:assert/strict');
@@ -7,17 +7,18 @@ const { IPC_CHANNELS, REMINDER_MODES } = require('../shared/ipc-contract');
 
 /** 任一时刻最多维护一个休息浮层。 */
 class OverlayManager {
-  /** 保存预加载脚本与浮层页面的路径。 */
-  constructor({ preloadPath, overlayHtmlPath, logger }) {
+  /** 保存预加载脚本、浮层页面路径及意外关闭/失败通知回调。 */
+  constructor({ preloadPath, overlayHtmlPath, onUnexpectedClose, logger }) {
     assert(typeof preloadPath === 'string' && preloadPath.length > 0, '缺少预加载脚本路径');
     assert(typeof overlayHtmlPath === 'string' && overlayHtmlPath.length > 0, '缺少浮层页面路径');
     this.preloadPath = preloadPath;
     this.overlayHtmlPath = overlayHtmlPath;
+    this.onUnexpectedClose = typeof onUnexpectedClose === 'function' ? onUnexpectedClose : null;
     this.logger = logger;
     this.overlay = null;
   }
 
-  /** 复用同模式窗口，否则销毁旧窗口并在鼠标所在屏创建浮层。 */
+  /** 复用同模式窗口，否则安全销毁旧窗口并在鼠标所在屏创建浮层。 */
   showOverlay(snapshotPayload) {
     const mode = snapshotPayload?.state?.currentReminderMode;
     assert(mode === REMINDER_MODES.GENTLE || mode === REMINDER_MODES.FULLSCREEN, '无效的浮层模式');
@@ -27,7 +28,7 @@ class OverlayManager {
     }
 
     this.hideAndDestroyOverlay();
-    let overlay;
+    let overlay = null;
     try {
       const fullscreen = mode === REMINDER_MODES.FULLSCREEN;
       const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
@@ -51,11 +52,55 @@ class OverlayManager {
           sandbox: false, spellcheck: false, backgroundThrottling: false,
         },
       });
-      overlay = { win, mode, loaded: false, snapshot: snapshotPayload, clickThrough: false };
+      overlay = {
+        win,
+        mode,
+        loaded: false,
+        snapshot: snapshotPayload,
+        clickThrough: false,
+        intentionalClose: false,
+        unresponsiveTimer: null,
+      };
       this.overlay = overlay;
+
+      // 监听浮层关闭：若非 hideAndDestroyOverlay 主动关闭（例如 Alt+F4），通知调度器安全退出休息态
       win.once('closed', () => {
-        if (this.overlay === overlay) this.overlay = null;
+        clearTimeout(overlay.unresponsiveTimer);
+        const wasCurrent = this.overlay === overlay;
+        if (wasCurrent) {
+          this.overlay = null;
+        }
+        if (wasCurrent && !overlay.intentionalClose) {
+          this.#notifyUnexpectedClose('overlay-closed');
+        }
       });
+
+      // 渲染进程崩溃自愈：立即撤除置顶透明窗口并结束本次休息，绝不把坏窗口锁在桌面上
+      win.webContents.on('render-process-gone', (_event, details) => {
+        this.logger?.error?.('休息浮层渲染进程异常退出，已自动回收', details);
+        if (this.overlay === overlay && !overlay.intentionalClose) {
+          this.hideAndDestroyOverlay();
+          this.#notifyUnexpectedClose('render-process-gone');
+        }
+      });
+
+      // 渲染进程长时间无响应保护（给予 4 秒宽限期后自动撤销置顶窗）
+      win.on('unresponsive', () => {
+        this.logger?.warn?.('休息浮层出现无响应，等待恢复...');
+        clearTimeout(overlay.unresponsiveTimer);
+        overlay.unresponsiveTimer = setTimeout(() => {
+          if (this.overlay === overlay && !overlay.intentionalClose) {
+            this.logger?.error?.('休息浮层持续无响应，自动回收并退出本次休息');
+            this.hideAndDestroyOverlay();
+            this.#notifyUnexpectedClose('unresponsive');
+          }
+        }, 4000);
+      });
+      win.on('responsive', () => {
+        clearTimeout(overlay.unresponsiveTimer);
+        overlay.unresponsiveTimer = null;
+      });
+
       win.once('ready-to-show', () => this.#showReadyWindow(overlay, fullscreen));
       win.webContents.once('did-finish-load', () => {
         if (this.overlay !== overlay) return;
@@ -80,11 +125,22 @@ class OverlayManager {
     }
   }
 
-  /** 记录当前窗口的错误并回收窗口，忽略旧窗口的迟到回调。 */
+  /** 记录当前窗口的错误、回收窗口并通知调度器退出休息，忽略旧窗口的迟到回调。 */
   #handleWindowError(overlay, error) {
     if (overlay && this.overlay !== overlay) return;
     this.logger?.error?.('创建或显示休息浮层失败', error);
-    if (overlay) this.hideAndDestroyOverlay();
+    this.hideAndDestroyOverlay();
+    this.#notifyUnexpectedClose('window-error');
+  }
+
+  /** 安全通知上层调度器回收状态，捕获回调异常避免级联报错。 */
+  #notifyUnexpectedClose(reason) {
+    if (!this.onUnexpectedClose) return;
+    try {
+      this.onUnexpectedClose(reason);
+    } catch (error) {
+      this.logger?.error?.('处理浮层意外关闭回调失败', error);
+    }
   }
 
   /** 推送已就绪的快照；加载期间仅保留最新一份。 */
@@ -103,26 +159,33 @@ class OverlayManager {
 
   /** 仅在温柔跑道模式下切换空白区域鼠标穿透状态，减少重复原生调用。 */
   setClickThrough(ignore) {
-    if (!this.isOverlayOpen() || this.overlay.mode !== REMINDER_MODES.GENTLE) return;
+    if (!this.isOverlayOpen() || this.overlay.mode !== REMINDER_MODES.GENTLE) return false;
     const nextIgnore = Boolean(ignore);
-    if (this.overlay.clickThrough === nextIgnore) return;
+    if (this.overlay.clickThrough === nextIgnore) return true;
     try {
       this.overlay.win.setIgnoreMouseEvents(nextIgnore, { forward: true });
       this.overlay.clickThrough = nextIgnore;
+      return true;
     } catch (error) {
       this.logger?.warn?.('切换温柔浮层鼠标穿透失败', error);
+      return false;
     }
   }
 
-  /** 先立即隐藏再在当前事件循环后安全销毁窗口，避免 IPC 同步自毁引发竞态卡顿。 */
+  /** 标记主动关闭、立即隐藏撤除置顶，并在下个事件循环安全销毁窗口，避免 IPC 同步自毁竞态。 */
   hideAndDestroyOverlay() {
-    const win = this.getOverlayWindow();
+    const current = this.overlay;
     this.overlay = null;
-    if (!win) return;
+    if (!current) return;
+    current.intentionalClose = true;
+    clearTimeout(current.unresponsiveTimer);
+    const { win } = current;
+    if (!win || win.isDestroyed()) return;
     try {
+      win.setAlwaysOnTop(false);
       win.hide();
     } catch (_error) {
-      // 窗口可能已在关闭流程中，忽略隐藏异常
+      // 窗口可能已进入销毁态，忽略隐藏异常
     }
     setImmediate(() => {
       if (!win.isDestroyed()) {

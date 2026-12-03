@@ -320,6 +320,22 @@
   }
 
   /**
+   * 统一执行异步 IPC 操作，杜绝未捕获 Promise 拒绝并给出清晰状态提示。
+   *
+   * @param {() => Promise<unknown>} action - IPC 调用函数
+   * @param {string} [errorMessage='操作失败，请重试'] - 失败提示文案
+   */
+  async function safeInvoke(action, errorMessage = '操作失败，请重试') {
+    try {
+      return await action();
+    } catch (error) {
+      console.error('[Dashboard] 操作失败:', error);
+      showSaveFeedback(errorMessage, false);
+      return null;
+    }
+  }
+
+  /**
    * 绑定全部界面事件。
    */
   function bindEvents() {
@@ -332,55 +348,69 @@
     });
 
     dom.trayHideBtn.addEventListener('click', () => {
-      window.petKeeperApi?.minimizeToTray();
+      window.petKeeperApi?.minimizeToTray().catch(() => {});
     });
 
     dom.previewBreakBtn.addEventListener('click', async () => {
       if (!window.petKeeperApi) return;
-      const snapshot = await window.petKeeperApi.triggerBreakNow(
-        buildPreviewBreakOptions(undefined)
+      const snapshot = await safeInvoke(
+        () => window.petKeeperApi.triggerBreakNow(buildPreviewBreakOptions(undefined)),
+        '无法打开试看浮层'
       );
-      applySnapshot(snapshot);
+      if (snapshot) applySnapshot(snapshot);
     });
 
     dom.tryGentleBtn.addEventListener('click', async () => {
       if (!window.petKeeperApi) return;
-      const snapshot = await window.petKeeperApi.triggerBreakNow(
-        buildPreviewBreakOptions('gentle')
+      const snapshot = await safeInvoke(
+        () => window.petKeeperApi.triggerBreakNow(buildPreviewBreakOptions('gentle')),
+        '无法打开温柔跑道试看'
       );
-      applySnapshot(snapshot);
+      if (snapshot) applySnapshot(snapshot);
     });
 
     dom.tryFullscreenBtn.addEventListener('click', async () => {
       if (!window.petKeeperApi) return;
-      const snapshot = await window.petKeeperApi.triggerBreakNow(
-        buildPreviewBreakOptions('fullscreen')
+      const snapshot = await safeInvoke(
+        () => window.petKeeperApi.triggerBreakNow(buildPreviewBreakOptions('fullscreen')),
+        '无法打开全屏试看'
       );
-      applySnapshot(snapshot);
+      if (snapshot) applySnapshot(snapshot);
     });
 
     dom.pauseResumeBtn.addEventListener('click', async () => {
       if (!window.petKeeperApi || !uiState.state) return;
       const isPaused = uiState.state.phase === 'paused';
-      const nextSnapshot = isPaused
-        ? await window.petKeeperApi.resumeMonitor()
-        : await window.petKeeperApi.pauseMonitor();
-      applySnapshot(nextSnapshot);
-      showSaveFeedback(isPaused ? '已恢复电脑活动监测' : '已进入勿扰暂停状态');
+      const nextSnapshot = await safeInvoke(
+        () => (isPaused ? window.petKeeperApi.resumeMonitor() : window.petKeeperApi.pauseMonitor()),
+        '切换监测状态失败'
+      );
+      if (nextSnapshot) {
+        applySnapshot(nextSnapshot);
+        showSaveFeedback(isPaused ? '已恢复电脑活动监测' : '已进入勿扰暂停状态');
+      }
     });
 
     dom.resetTimerBtn.addEventListener('click', async () => {
       if (!window.petKeeperApi) return;
-      const nextSnapshot = await window.petKeeperApi.resetTimer();
-      applySnapshot(nextSnapshot);
-      showSaveFeedback('本轮活动计时已归零');
+      const nextSnapshot = await safeInvoke(
+        () => window.petKeeperApi.resetTimer(),
+        '重置计时失败'
+      );
+      if (nextSnapshot) {
+        applySnapshot(nextSnapshot);
+        showSaveFeedback('本轮活动计时已归零');
+      }
     });
 
     dom.petStyleButtons.forEach((btn) => {
       btn.addEventListener('click', async () => {
         const targetStyle = btn.dataset.petStyle;
         if (targetStyle === 'custom' && !uiState.settings?.customMediaPath) {
-          const nextSnapshot = await window.petKeeperApi?.selectCustomMedia();
+          const nextSnapshot = await safeInvoke(
+            () => window.petKeeperApi?.selectCustomMedia(),
+            '导入素材失败，请确认文件可读'
+          );
           if (nextSnapshot) {
             applySnapshot(nextSnapshot);
             showSaveFeedback('已导入出场动作素材');
@@ -393,7 +423,10 @@
 
     dom.selectMediaBtn.addEventListener('click', async () => {
       if (!window.petKeeperApi) return;
-      const nextSnapshot = await window.petKeeperApi.selectCustomMedia();
+      const nextSnapshot = await safeInvoke(
+        () => window.petKeeperApi.selectCustomMedia(),
+        '导入素材失败，请确认文件格式有效'
+      );
       if (nextSnapshot) {
         applySnapshot(nextSnapshot);
         showSaveFeedback('已更新出场动作素材');
@@ -402,7 +435,10 @@
 
     dom.clearMediaBtn.addEventListener('click', async () => {
       if (!window.petKeeperApi) return;
-      const nextSnapshot = await window.petKeeperApi.clearCustomMedia();
+      const nextSnapshot = await safeInvoke(
+        () => window.petKeeperApi.clearCustomMedia(),
+        '恢复内置萌宠失败'
+      );
       if (nextSnapshot) {
         applySnapshot(nextSnapshot);
         showSaveFeedback('已恢复内置写实动态');
@@ -411,7 +447,10 @@
 
     dom.selectSleepMediaBtn.addEventListener('click', async () => {
       if (!window.petKeeperApi?.selectCustomSleepMedia) return;
-      const nextSnapshot = await window.petKeeperApi.selectCustomSleepMedia();
+      const nextSnapshot = await safeInvoke(
+        () => window.petKeeperApi.selectCustomSleepMedia(),
+        '导入第二段素材失败，请确认文件可读'
+      );
       if (nextSnapshot) {
         applySnapshot(nextSnapshot);
         showSaveFeedback('已导入第二段趴睡陪伴素材');
@@ -420,7 +459,10 @@
 
     dom.clearSleepMediaBtn.addEventListener('click', async () => {
       if (!window.petKeeperApi?.clearCustomSleepMedia) return;
-      const nextSnapshot = await window.petKeeperApi.clearCustomSleepMedia();
+      const nextSnapshot = await safeInvoke(
+        () => window.petKeeperApi.clearCustomSleepMedia(),
+        '清除第二段素材失败'
+      );
       if (nextSnapshot) {
         applySnapshot(nextSnapshot);
         showSaveFeedback('已清除第二段陪伴素材');

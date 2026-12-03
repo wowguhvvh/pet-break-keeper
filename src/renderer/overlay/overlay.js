@@ -301,17 +301,27 @@
   }
 
   /**
-   * 绑定所有交互按钮、摸头事件与快捷键。
+   * 绑定所有交互按钮、摸头事件与快捷键（带关闭防重入与错误静默保护）。
    */
   function bindEvents() {
     bindGentleClickThrough();
+    let isClosing = false;
+
+    const requestDismiss = (fn) => {
+      if (isClosing || typeof fn !== 'function') return;
+      isClosing = true;
+      window.PetRenderer?.releaseMountedMedia?.(dom.petMount);
+      Promise.resolve(fn()).catch(() => {
+        isClosing = false;
+      });
+    };
 
     dom.snoozeBtn.addEventListener('click', () => {
-      window.petKeeperApi?.snoozeBreak();
+      requestDismiss(() => window.petKeeperApi?.snoozeBreak());
     });
 
     dom.skipBtn.addEventListener('click', () => {
-      window.petKeeperApi?.skipBreak();
+      requestDismiss(() => window.petKeeperApi?.skipBreak());
     });
 
     dom.petStage.addEventListener('click', (event) => triggerPetInteraction(event));
@@ -323,7 +333,7 @@
 
     window.addEventListener('keydown', (event) => {
       if (event.key === 'Escape') {
-        window.petKeeperApi?.skipBreak();
+        requestDismiss(() => window.petKeeperApi?.skipBreak());
       }
     });
   }
@@ -349,6 +359,7 @@
       window.addEventListener('beforeunload', () => {
         clearChoreographyTimers();
         window.clearTimeout(overlayState.pettedTimerId);
+        window.PetRenderer?.releaseMountedMedia?.(dom.petMount);
         if (typeof unsubscribe === 'function') {
           unsubscribe();
         }

@@ -192,6 +192,31 @@
     return imgEl;
   }
 
+  /** 记录本次会话中已解码失败的自定义坏媒体 URL，避免每秒快照反复挂载导致闪屏。 */
+  const failedCustomMediaUrls = new Set();
+
+  /**
+   * 在清空 DOM 容器前，先显式释放旧 <video> 元素的解码器槽位与缓冲内存。
+   *
+   * @param {HTMLElement} mountElement - 即将重建的宿主容器
+   */
+  function releaseMountedMedia(mountElement) {
+    if (!mountElement) {
+      return;
+    }
+    const existingVideos = mountElement.querySelectorAll('video');
+    existingVideos.forEach((videoEl) => {
+      try {
+        videoEl.pause();
+        videoEl.removeAttribute('src');
+        videoEl.load();
+      } catch (_error) {
+        // 忽略已卸载媒体元素的清理异常
+      }
+    });
+    mountElement.innerHTML = '';
+  }
+
   /**
    * 渲染指定宠物到目标 DOM 容器，支持三阶段（entering / acting / sleeping）自然过渡。
    *
@@ -225,9 +250,13 @@
     mountElement.classList.toggle('stage-acting', stage === 'acting');
     mountElement.classList.toggle('stage-sleeping', stage === 'sleeping');
 
-    // 模式 1：用户自定义两段式素材（支持出场 -> 趴睡无缝切换）
-    if (style === 'custom' && customMediaUrl) {
-      const hasSecondClip = Boolean(customSleepMediaUrl && customSleepMediaType);
+    // 模式 1：用户自定义两段式素材（支持出场 -> 趴睡无缝切换；损坏文件自动记忆降级避免闪烁）
+    if (style === 'custom' && customMediaUrl && !failedCustomMediaUrls.has(customMediaUrl)) {
+      const hasSecondClip = Boolean(
+        customSleepMediaUrl &&
+        customSleepMediaType &&
+        !failedCustomMediaUrls.has(customSleepMediaUrl)
+      );
       const useSleepClip = stage === 'sleeping' && hasSecondClip;
       const activeSpec = useSleepClip
         ? { type: customSleepMediaType, src: customSleepMediaUrl }
@@ -238,7 +267,7 @@
         return customKey;
       }
       mountElement.dataset.renderKey = customKey;
-      mountElement.innerHTML = '';
+      releaseMountedMedia(mountElement);
 
       const className =
         activeSpec.type === 'video'
@@ -252,7 +281,8 @@
         alt: '自定义休息萌宠',
         onEnded: !shouldLoop ? options.onEntryVideoEnded : undefined,
         onError: () => {
-          // 自定义素材不可读时自动安全降级为内置写实萌宠
+          // 记住该损坏文件 URL，本次会话持续使用内置写实萌宠，重新导入新素材后再尝试
+          failedCustomMediaUrls.add(activeSpec.src);
           mountElement.dataset.renderKey = '';
           renderPetInto(mountElement, { pet: options.pet, style: 'realistic', stage });
         },
@@ -274,7 +304,7 @@
       return realisticKey;
     }
     mountElement.dataset.renderKey = realisticKey;
-    mountElement.innerHTML = '';
+    releaseMountedMedia(mountElement);
 
     const className =
       activeMedia.type === 'video'
@@ -297,7 +327,7 @@
             alt: profile.name,
           }
         );
-        mountElement.innerHTML = '';
+        releaseMountedMedia(mountElement);
         mountElement.appendChild(fallbackImg);
       },
     });
@@ -352,6 +382,7 @@
   globalScope.PetRenderer = Object.freeze({
     PET_PROFILES,
     getPetProfile,
+    releaseMountedMedia,
     renderPetInto,
     spawnHeartParticle,
     pickInteractionLine,
