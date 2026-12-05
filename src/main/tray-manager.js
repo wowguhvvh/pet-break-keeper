@@ -1,29 +1,30 @@
-/** @file 绘制本地爪印图标并维护 Windows 托盘交互。 */
+/** @file 绘制本地爪印图标并维护 Windows 托盘和 macOS 菜单栏交互。 */
 'use strict';
 
 const assert = require('node:assert/strict');
 const { performance } = require('node:perf_hooks');
-const { Menu, Tray, nativeImage } = require('electron');
+const { createPlatformAdapter } = require('./platform');
 const { APP_PHASES } = require('../shared/ipc-contract');
 
 const ICON_SIZE = 32;
 const CLICK_COOLDOWN_MS = 500;
 
 /** 用椭圆组成爪印，以四点采样生成预乘透明度的 BGRA 位图。 */
-function createPawIcon() {
-  const pixels = Buffer.alloc(ICON_SIZE * ICON_SIZE * 4);
+function drawPawBitmap(size, monochrome) {
+  const pixels = Buffer.alloc(size * size * 4);
+  const scale = size / ICON_SIZE;
   const pads = [
     [6.5, 12.5, 3.25, 4.3], [12.8, 8.3, 3.35, 4.8],
     [20, 8.3, 3.35, 4.8], [26, 12.5, 3.25, 4.3], [16.2, 21.8, 9.1, 6.7],
   ];
-  for (let row = 0; row < ICON_SIZE; row += 1) {
-    for (let column = 0; column < ICON_SIZE; column += 1) {
+  for (let row = 0; row < size; row += 1) {
+    for (let column = 0; column < size; column += 1) {
       let coverage = 0;
       for (const sampleRow of [0.25, 0.75]) {
         for (const sampleColumn of [0.25, 0.75]) {
           for (const [centerX, centerY, radiusX, radiusY] of pads) {
-            const relativeX = (column + sampleColumn - centerX) / radiusX;
-            const relativeY = (row + sampleRow - centerY) / radiusY;
+            const relativeX = ((column + sampleColumn) / scale - centerX) / radiusX;
+            const relativeY = ((row + sampleRow) / scale - centerY) / radiusY;
             if (relativeX ** 2 + relativeY ** 2 <= 1) {
               coverage += 0.25;
               break;
@@ -31,20 +32,41 @@ function createPawIcon() {
           }
         }
       }
-      const offset = (row * ICON_SIZE + column) * 4;
-      pixels[offset] = Math.round(69 * coverage);
-      pixels[offset + 1] = Math.round(146 * coverage);
-      pixels[offset + 2] = Math.round(255 * coverage);
+      const offset = (row * size + column) * 4;
+      if (!monochrome) {
+        pixels[offset] = Math.round(69 * coverage);
+        pixels[offset + 1] = Math.round(146 * coverage);
+        pixels[offset + 2] = Math.round(255 * coverage);
+      }
       pixels[offset + 3] = Math.round(255 * coverage);
     }
   }
-  return nativeImage.createFromBitmap(pixels, { width: ICON_SIZE, height: ICON_SIZE });
+  return pixels;
+}
+
+/** 创建窗口和 Windows 托盘共用的彩色图标。 */
+function createPawIcon(nativeImageApi = require('electron').nativeImage) {
+  return nativeImageApi.createFromBitmap(drawPawBitmap(ICON_SIZE, false), { width: ICON_SIZE, height: ICON_SIZE });
+}
+
+/** 按两个像素密度分别绘制透明黑色模板，由菜单栏决定实际颜色。 */
+function createMacTemplatePawIcon(nativeImageApi) {
+  const icon = nativeImageApi.createEmpty();
+  for (const scaleFactor of [1, 2]) {
+    const size = 18 * scaleFactor;
+    icon.addRepresentation({ scaleFactor, width: size, height: size, buffer: drawPawBitmap(size, true) });
+  }
+  icon.setTemplateImage(true);
+  return icon;
 }
 
 /** 将托盘操作交给主进程，并缓存已显示的菜单和提示。 */
 class TrayManager {
   /** 保存并校验托盘操作回调，暂不创建系统托盘。 */
-  constructor({ onOpenDashboard, onTriggerBreak, onTogglePause, onResetTimer, onQuit, logger }) {
+  constructor({ onOpenDashboard, onTriggerBreak, onTogglePause, onResetTimer, onQuit, logger,
+    platformAdapter = createPlatformAdapter(), electronApis = require('electron') }) {
+    this.platformAdapter = platformAdapter;
+    this.electronApis = electronApis;
     this.actions = { onOpenDashboard, onTriggerBreak, onTogglePause, onResetTimer, onQuit };
     for (const [actionName, callback] of Object.entries(this.actions)) {
       assert.equal(typeof callback, 'function', `缺少托盘回调：${actionName}`);
@@ -56,16 +78,20 @@ class TrayManager {
     this.lastOpenAt = -Infinity;
   }
 
-  /** 创建托盘、初始化菜单，并绑定左键单击和双击。 */
+  /** 初始化原生托盘菜单，仅在非原生菜单模式下监听点击。 */
   create() {
     if (this.tray) return this.tray;
     try {
-      const icon = createPawIcon();
+      const { Tray, nativeImage } = this.electronApis;
+      const nativeMenuOnly = this.platformAdapter.useNativeTrayContextMenuOnly();
+      const icon = nativeMenuOnly ? createMacTemplatePawIcon(nativeImage) : createPawIcon(nativeImage);
       assert(!icon.isEmpty(), '托盘图标生成失败');
       this.tray = new Tray(icon);
-      const openDashboard = this.#openFromClick.bind(this);
-      this.tray.on('click', openDashboard);
-      this.tray.on('double-click', openDashboard);
+      if (!nativeMenuOnly) {
+        const openDashboard = this.#openFromClick.bind(this);
+        this.tray.on('click', openDashboard);
+        this.tray.on('double-click', openDashboard);
+      }
       this.#refresh('宠物休息提醒', false);
       return this.tray;
     } catch (error) {
@@ -113,7 +139,7 @@ class TrayManager {
       this.tooltip = tooltip;
     }
     if (this.menuPaused === paused) return;
-    const menu = Menu.buildFromTemplate([
+    const menu = this.electronApis.Menu.buildFromTemplate([
       { label: '打开控制面板', click: this.#invoke.bind(this, 'onOpenDashboard') },
       { label: '立即休息', click: this.#invoke.bind(this, 'onTriggerBreak') },
       { label: paused ? '恢复监测' : '暂停监测', click: this.#invoke.bind(this, 'onTogglePause') },
@@ -149,4 +175,4 @@ class TrayManager {
   }
 }
 
-module.exports = { TrayManager, createPawIcon };
+module.exports = { TrayManager, createPawIcon, createMacTemplatePawIcon };

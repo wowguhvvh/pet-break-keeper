@@ -7,13 +7,14 @@ const { randomUUID } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
-const { app, BrowserWindow, dialog, globalShortcut, ipcMain, powerMonitor, session } = require('electron');
+const { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, powerMonitor, session } = require('electron');
 const {
   APP_PHASES, IPC_CHANNELS, PET_STYLES,
   SUPPORTED_CUSTOM_IMAGE_EXTENSIONS, SUPPORTED_CUSTOM_VIDEO_EXTENSIONS,
 } = require('../shared/ipc-contract');
 const { detectCustomMediaType, mergeSettings } = require('../shared/settings-validator');
-const { WindowsActivityMonitor } = require('./activity-monitor');
+const { ActivityMonitor } = require('./activity-monitor');
+const { createPlatformAdapter } = require('./platform');
 const { OverlayManager } = require('./overlay-manager');
 const { BreakSchedulerStateMachine } = require('./scheduler-state-machine');
 const { AppStore } = require('./store');
@@ -22,17 +23,17 @@ const { TrayManager, createPawIcon } = require('./tray-manager');
 const PRELOAD_PATH = path.join(__dirname, '../preload/bridge.js');
 const DASHBOARD_HTML = path.join(__dirname, '../renderer/dashboard/index.html');
 const OVERLAY_HTML = path.join(__dirname, '../renderer/overlay/index.html');
-const DASHBOARD_URL = pathToFileURL(DASHBOARD_HTML).href.toLowerCase();
-const OVERLAY_URL = pathToFileURL(OVERLAY_HTML).href.toLowerCase();
+const DASHBOARD_URL = pathToFileURL(DASHBOARD_HTML).href;
+const OVERLAY_URL = pathToFileURL(OVERLAY_HTML).href;
 const EMERGENCY_SHORTCUT = 'CommandOrControl+Shift+X';
 const STATS_SAVE_INTERVAL_MS = 30_000;
 const MAX_RUNTIME_LOG_BYTES = 256 * 1024;
 const SMOKE_TEST = process.argv.includes('--smoke-test');
-const START_SILENT = process.argv.includes('--silent');
+const platformAdapter = createPlatformAdapter();
 
 // 稳态轻量化：禁用重型硬件 GPU 驱动栈以削减约 140MB 常驻私有内存；
 // 严禁使用 --in-process-gpu（Windows 透明分层窗口销毁会触发 0xc0000005）与过紧 V8 堆硬限。
-app.disableHardwareAcceleration();
+if (platformAdapter.shouldDisableHardwareAcceleration()) app.disableHardwareAcceleration();
 app.commandLine.appendSwitch(
   'disable-features',
   'MediaRouter,HardwareMediaKeyHandling,AutofillServerCommunication,OptimizationHints,Translate'
@@ -40,6 +41,8 @@ app.commandLine.appendSwitch(
 app.commandLine.appendSwitch('disk-cache-size', '1');
 
 let dashboardWindow = null;
+let appInitialized = false;
+let pendingDashboardOpen = false;
 let openingDashboardPromise = null;
 let trayAvailable = false;
 let trayRetryTimer = null;
@@ -83,6 +86,11 @@ function appendRuntimeLog(level, message, detail) {
 /** 返回仍可使用的主面板窗口。 */
 function getDashboardWindow() {
   return dashboardWindow && !dashboardWindow.isDestroyed() ? dashboardWindow : null;
+}
+
+/** 根据当前有效面板和托盘入口同步程序坞，旧窗口的迟到关闭不影响新窗口。 */
+function syncDockVisibility() {
+  platformAdapter.syncDockVisibility(app, { hasDashboard: Boolean(getDashboardWindow()), trayAvailable });
 }
 
 /** 模块顶层函数：当全部渲染窗口均已关闭时，主动清理 Chromium 会话缓存以压低托盘常驻内存。 */
@@ -138,6 +146,7 @@ async function openDashboard() {
     if (existingWindow.isMinimized()) existingWindow.restore();
     existingWindow.show();
     existingWindow.focus();
+    platformAdapter.focusApp(app);
     return;
   }
   if (openingDashboardPromise) {
@@ -164,10 +173,12 @@ async function openDashboard() {
       },
     });
     dashboardWindow = window;
+    syncDockVisibility();
 
     /** 窗口销毁后清除引用并释放空闲缓存，便于用户从托盘重开。 */
     window.once('closed', () => {
       if (dashboardWindow === window) dashboardWindow = null;
+      syncDockVisibility();
       releaseIdleMemoryIfNoWindows();
     });
 
@@ -182,6 +193,7 @@ async function openDashboard() {
       await window.loadFile(DASHBOARD_HTML);
       if (dashboardWindow === window && !window.isDestroyed()) {
         window.show();
+        platformAdapter.focusApp(app);
       }
     } catch (error) {
       appendRuntimeLog('ERROR', '加载主面板页面失败', error);
@@ -200,6 +212,7 @@ function buildClientSnapshot(state = scheduler.getSnapshot()) {
   const settings = { ...scheduler.settings };
   refreshMediaUrlCache(settings);
   return {
+    platform: platformAdapter.platform,
     settings,
     state,
     customMediaUrl: mediaUrlCache.entryUrl,
@@ -318,15 +331,10 @@ function onOverlayUnexpectedClose(reason) {
   }
 }
 
-/** 将开机自启选项同步到 Windows（兼容绿色便携 exe 真实路径，自启默认静默驻留托盘）。 */
+/** 将当前自启设置转换为对应平台的原生登录项。 */
 function syncLoginItem(settings) {
   try {
-    const executablePath = process.env.PORTABLE_EXECUTABLE_FILE || process.execPath;
-    app.setLoginItemSettings({
-      openAtLogin: Boolean(settings.autoLaunch),
-      path: executablePath,
-      args: ['--silent'],
-    });
+    app.setLoginItemSettings(platformAdapter.getLoginItemOptions(settings.autoLaunch, process));
   } catch (error) {
     console.warn('同步开机自启设置失败', error);
   }
@@ -454,14 +462,16 @@ function registerHandler(channel, handler, options = {}) {
     const dashboard = getDashboardWindow();
     const overlay = overlayManager.getOverlayWindow();
     const sourceFrame = event.senderFrame;
-    const frameUrl = typeof sourceFrame?.url === 'string' ? sourceFrame.url.toLowerCase() : '';
+    const frameUrl = sourceFrame?.url ?? '';
     const isValidFrame = Boolean(sourceFrame && sourceFrame === event.sender.mainFrame);
-    const isDashboard = isValidFrame && event.sender === dashboard?.webContents && frameUrl === DASHBOARD_URL;
-    const isOverlay = isValidFrame && allowOverlay && event.sender === overlay?.webContents && frameUrl === OVERLAY_URL;
+    const dashboardPage = platformAdapter.matchesPageUrl(frameUrl, DASHBOARD_URL);
+    const overlayPage = platformAdapter.matchesPageUrl(frameUrl, OVERLAY_URL);
+    const isDashboard = isValidFrame && event.sender === dashboard?.webContents && dashboardPage;
+    const isOverlay = isValidFrame && allowOverlay && event.sender === overlay?.webContents && overlayPage;
 
     if (!isDashboard && !isOverlay) {
       // 窗口刚关闭/切换瞬间，渲染端可能有一条迟到的穿透/取消指令，静默忽略不报错
-      if (silentWhenClosing && isValidFrame && (frameUrl === OVERLAY_URL || frameUrl === DASHBOARD_URL)) {
+      if (silentWhenClosing && isValidFrame && (overlayPage || dashboardPage)) {
         return false;
       }
       throw new Error('无权调用该应用接口');
@@ -509,6 +519,7 @@ function registerIpcHandlers() {
     const win = getDashboardWindow();
     if (!win) return;
     dashboardWindow = null;
+    syncDockVisibility();
     try {
       win.hide();
     } catch (_error) {
@@ -525,6 +536,7 @@ function registerIpcHandlers() {
 function ensureTrayWithRetry(attemptsLeft = 3) {
   if (trayManager.create()) {
     trayAvailable = true;
+    if (appInitialized) syncDockVisibility();
     trayManager.updateFromSnapshot(scheduler.getSnapshot());
     return true;
   }
@@ -553,9 +565,24 @@ function cleanup() {
 
 /** 初始化全部后端模块，并根据启动模式打开主面板或打印冒烟结果。 */
 async function initialize() {
+  const menuTemplate = platformAdapter.buildApplicationMenuTemplate(app.name);
+  if (menuTemplate) Menu.setApplicationMenu(Menu.buildFromTemplate(menuTemplate));
   const dataDirectory = app.getPath('userData');
   customMediaDirectory = path.join(dataDirectory, 'custom-media');
   runtimeLogPath = path.join(dataDirectory, 'runtime.log');
+
+  let loginItemSettings;
+  if (platformAdapter.platform === 'darwin') {
+    try {
+      loginItemSettings = app.getLoginItemSettings();
+    } catch (error) {
+      appendRuntimeLog('WARN', '读取 macOS 登录启动项状态失败，按普通启动处理', error);
+    }
+  }
+  const startSilent = platformAdapter.shouldStartSilent({
+    argv: process.argv,
+    loginItemSettings,
+  });
 
   store = new AppStore({ dataFilePath: path.join(dataDirectory, 'data.json'), logger: console });
   const { settings, stats } = store.load();
@@ -564,6 +591,8 @@ async function initialize() {
     preloadPath: PRELOAD_PATH,
     overlayHtmlPath: OVERLAY_HTML,
     onUnexpectedClose: onOverlayUnexpectedClose,
+    onEscapePressed: skipBreak,
+    platformAdapter,
     logger: console,
   });
   scheduler = new BreakSchedulerStateMachine({ settings, initialStats: stats, onStateChange, onBreakStart, onBreakEnd });
@@ -571,6 +600,7 @@ async function initialize() {
   savedStats = scheduler.getPersistableStats();
   lastStatsSaveAttempt = Date.now();
   trayManager = new TrayManager({
+    platformAdapter,
     onOpenDashboard: openDashboard,
     /** 从托盘触发一次休息；若总开关关闭则以试看形式弹出，确保托盘点击始终有反馈。 */
     onTriggerBreak: () => scheduler.triggerBreakNow({ isPreview: !scheduler.settings.enabled }),
@@ -585,7 +615,7 @@ async function initialize() {
 
   const trayCreated = ensureTrayWithRetry(SMOKE_TEST ? 0 : 3);
 
-  activityMonitor = new WindowsActivityMonitor({
+  activityMonitor = new ActivityMonitor({
     powerMonitor,
     onTick: scheduler.tick.bind(scheduler),
     onLock: scheduler.handleSystemLock.bind(scheduler),
@@ -618,10 +648,14 @@ async function initialize() {
   }
 
   syncLoginItem(settings);
-  // 托盘可用且处于静默模式才隐藏面板；否则务必展示可操作主面板，防止无入口静默消失
-  if (!START_SILENT || !trayCreated) {
+  // 托盘可用且处于静默模式（且未收到二次唤醒）才隐藏面板；否则务必展示可操作主面板，防止无入口静默消失
+  if (pendingDashboardOpen || !startSilent || !trayCreated) {
+    pendingDashboardOpen = false;
     await openDashboard();
+  } else {
+    syncDockVisibility();
   }
+  appInitialized = true;
 }
 
 /** 处理启动失败并释放已成功初始化的资源。 */
@@ -646,10 +680,18 @@ process.on('unhandledRejection', (reason) => {
 });
 
 if (app.requestSingleInstanceLock()) {
-  /** 重复启动时，在主实例已就绪后打开或聚焦主面板。 */
+  /** 忽略启动期的激活事件，初始化完成后才响应用户唤醒。 */
+  app.on('activate', () => {
+    if (appInitialized) openDashboard().catch((error) => appendRuntimeLog('ERROR', '激活主面板失败', error));
+  });
+  /** 重复启动时，在主实例初始化完成后打开或聚焦主面板，避免启动期抢跑。 */
   app.on('second-instance', (_event, argv) => {
     if (SMOKE_TEST || argv.includes('--smoke-test')) return;
-    app.whenReady().then(openDashboard).catch((error) => {
+    if (!appInitialized) {
+      pendingDashboardOpen = true;
+      return;
+    }
+    openDashboard().catch((error) => {
       appendRuntimeLog('ERROR', '重复启动唤醒主面板失败', error);
     });
   });

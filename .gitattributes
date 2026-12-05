@@ -1,0 +1,4 @@
+# 跨平台换行符规范：确保 macOS/Linux Shell 脚本永远为 LF，Windows 批处理脚本永远为 CRLF
+*.sh text eol=lf
+*.bat text eol=crlf
+*.ps1 text eol=crlf

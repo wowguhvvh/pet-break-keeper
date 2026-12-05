@@ -1,10 +1,10 @@
-/** @file 低频采集 Windows 空闲时间与电源事件。 */
+/** @file 通过 Electron 低频采集系统空闲时间与电源事件。 */
 'use strict';
 
 const assert = require('node:assert/strict');
 
 /** 管理单个空闲采样定时器及其电源事件监听。 */
-class WindowsActivityMonitor {
+class ActivityMonitor {
   /** 校验采样依赖并保存回调，不立即注册监听。 */
   constructor({ powerMonitor, intervalMs = 1000, onTick, onLock, onUnlock, onSuspend, onResume, logger }) {
     assert.equal(typeof powerMonitor?.getSystemIdleTime, 'function');
@@ -83,4 +83,4 @@ class WindowsActivityMonitor {
   }
 }
 
-module.exports = { WindowsActivityMonitor };
+module.exports = { ActivityMonitor, WindowsActivityMonitor: ActivityMonitor };

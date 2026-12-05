@@ -18,6 +18,7 @@
   const uiState = {
     settings: null,
     state: null,
+    platform: 'win32',
     customMediaUrl: '',
     customSleepMediaUrl: '',
     previewCycleIndex: Math.floor(Math.random() * PREVIEW_PET_CYCLE.length),
@@ -46,6 +47,7 @@
     petStyleButtons: Array.from(document.querySelectorAll('[data-pet-style]')),
 
     customMediaPanel: document.getElementById('customMediaPanel'),
+    customMediaTip: document.getElementById('customMediaTip'),
     selectMediaBtn: document.getElementById('selectMediaBtn'),
     clearMediaBtn: document.getElementById('clearMediaBtn'),
     customMediaName: document.getElementById('customMediaName'),
@@ -69,6 +71,7 @@
     enabledToggle: document.getElementById('enabledToggle'),
     interactionToggle: document.getElementById('interactionToggle'),
     autoLaunchToggle: document.getElementById('autoLaunchToggle'),
+    autoLaunchLabel: document.getElementById('autoLaunchLabel'),
 
     saveStatusText: document.getElementById('saveStatusText'),
     resourceStatsBtn: document.getElementById('resourceStatsBtn'),
@@ -249,6 +252,30 @@
   }
 
   /**
+   * 根据当前操作系统（macOS / Windows）同步面板文案与快捷键/工具提示。
+   *
+   * @param {string} platform - 操作系统平台标识
+   */
+  function syncPlatformLabels(platform) {
+    const isMac = platform === 'darwin';
+    uiState.platform = platform || 'win32';
+    dom.trayHideBtn.textContent = isMac ? '收起菜单栏' : '收起托盘';
+    dom.trayHideBtn.title = isMac
+      ? '收起到顶部菜单栏（关闭窗口极低内存常驻）'
+      : '收起到系统托盘（极低内存常驻）';
+    if (dom.autoLaunchLabel) {
+      dom.autoLaunchLabel.textContent = isMac
+        ? '随 macOS 开机静默自启'
+        : '随 Windows 开机静默自启';
+    }
+    if (dom.customMediaTip) {
+      dom.customMediaTip.textContent = isMac
+        ? '小贴士：在终端运行 ./tools/greenscreen_to_webm.sh 即可把绿幕视频转为透明 WebM。'
+        : '小贴士：可把 samples\\ 纯绿幕示例视频拖到 tools\\转换绿幕视频为透明萌宠.bat 一键生成透明 WebM。';
+    }
+  }
+
+  /**
    * 统一接收主进程快照并刷新界面。
    *
    * @param {object} snapshot - 完整快照
@@ -256,6 +283,9 @@
   function applySnapshot(snapshot) {
     if (!snapshot || !snapshot.settings) {
       return;
+    }
+    if (snapshot.platform) {
+      syncPlatformLabels(snapshot.platform);
     }
     uiState.settings = snapshot.settings;
     uiState.state = snapshot.state;
@@ -538,9 +568,10 @@
     });
 
     dom.autoLaunchToggle.addEventListener('change', () => {
+      const osName = uiState.platform === 'darwin' ? 'macOS' : 'Windows';
       commitSettingsPatch(
         { autoLaunch: dom.autoLaunchToggle.checked },
-        dom.autoLaunchToggle.checked ? '已开启随 Windows 静默自启' : '已取消开机自启'
+        dom.autoLaunchToggle.checked ? `已开启随 ${osName} 静默自启` : '已取消开机自启'
       );
     });
 

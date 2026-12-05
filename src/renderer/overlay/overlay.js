@@ -243,6 +243,12 @@
 
     dom.previewTag.classList.toggle('hidden', !snapshot.state.isPreviewBreak);
     dom.escHint.classList.toggle('hidden', mode !== 'fullscreen');
+    if (mode === 'fullscreen') {
+      dom.escHint.textContent =
+        snapshot.platform === 'darwin'
+          ? '按 Esc 或 Cmd+Shift+X 紧急退出'
+          : '按 Esc 或 Ctrl+Shift+X 紧急退出';
+    }
 
     const remaining = snapshot.state.breakRemainingSeconds || 0;
     const total = Math.max(1, snapshot.state.breakTotalSeconds || 1);

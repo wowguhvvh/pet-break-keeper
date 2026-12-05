@@ -2,18 +2,22 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { BrowserWindow, screen } = require('electron');
+const { createPlatformAdapter } = require('./platform');
 const { IPC_CHANNELS, REMINDER_MODES } = require('../shared/ipc-contract');
 
 /** 任一时刻最多维护一个休息浮层。 */
 class OverlayManager {
   /** 保存预加载脚本、浮层页面路径及意外关闭/失败通知回调。 */
-  constructor({ preloadPath, overlayHtmlPath, onUnexpectedClose, logger }) {
+  constructor({ preloadPath, overlayHtmlPath, onUnexpectedClose, onEscapePressed, logger,
+    platformAdapter = createPlatformAdapter(), electronApis = require('electron') }) {
     assert(typeof preloadPath === 'string' && preloadPath.length > 0, '缺少预加载脚本路径');
     assert(typeof overlayHtmlPath === 'string' && overlayHtmlPath.length > 0, '缺少浮层页面路径');
     this.preloadPath = preloadPath;
     this.overlayHtmlPath = overlayHtmlPath;
     this.onUnexpectedClose = typeof onUnexpectedClose === 'function' ? onUnexpectedClose : null;
+    this.onEscapePressed = onEscapePressed ?? this.onUnexpectedClose;
+    this.platformAdapter = platformAdapter;
+    this.electronApis = electronApis;
     this.logger = logger;
     this.overlay = null;
   }
@@ -31,6 +35,7 @@ class OverlayManager {
     let overlay = null;
     try {
       const fullscreen = mode === REMINDER_MODES.FULLSCREEN;
+      const { BrowserWindow, screen } = this.electronApis;
       const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
       const { x, y, width, height } = display.workArea;
       // 温柔模式采用 620x420 透明跑道，方便萌宠从屏幕最右侧走入停靠，空白区域配合鼠标穿透不挡办公
@@ -42,7 +47,7 @@ class OverlayManager {
         width: gentleWidth,
         height: gentleHeight,
       };
-      const win = new BrowserWindow({
+      const win = new BrowserWindow(this.platformAdapter.getOverlayWindowOptions({
         ...bounds,
         transparent: true, frame: false, alwaysOnTop: true, skipTaskbar: true,
         resizable: false, minimizable: false, maximizable: false, hasShadow: false,
@@ -51,7 +56,7 @@ class OverlayManager {
           preload: this.preloadPath, contextIsolation: true, nodeIntegration: false,
           sandbox: false, spellcheck: false, backgroundThrottling: false,
         },
-      });
+      }));
       overlay = {
         win,
         mode,
@@ -62,6 +67,21 @@ class OverlayManager {
         unresponsiveTimer: null,
       };
       this.overlay = overlay;
+
+      if (fullscreen) {
+        /** 先摘除当前浮层再通知结算，避免长按、回调重入或旧窗口重复退出。 */
+        win.webContents.on('before-input-event', (event, input) => {
+          if (input.type !== 'keyDown' || input.key !== 'Escape' || input.control || input.meta ||
+              input.alt || input.shift || this.getOverlayWindow() !== win) return;
+          event.preventDefault();
+          this.hideAndDestroyOverlay();
+          try {
+            this.onEscapePressed?.('escape');
+          } catch (error) {
+            this.logger?.error?.('处理浮层 Esc 退出回调失败', error);
+          }
+        });
+      }
 
       // 监听浮层关闭：若非 hideAndDestroyOverlay 主动关闭（例如 Alt+F4），通知调度器安全退出休息态
       win.once('closed', () => {
@@ -117,6 +137,7 @@ class OverlayManager {
   #showReadyWindow(overlay, fullscreen) {
     if (this.overlay !== overlay || !this.isOverlayOpen()) return;
     try {
+      this.platformAdapter.applyOverlayDisplayPolicies(overlay.win);
       overlay.win.setAlwaysOnTop(true, fullscreen ? 'screen-saver' : 'floating');
       if (fullscreen) overlay.win.show();
       else overlay.win.showInactive();
